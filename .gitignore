@@ -25,4 +25,5 @@ dbt/.user.yml
 
 secrets/*
 
+/.private/
 !.gitkeep
