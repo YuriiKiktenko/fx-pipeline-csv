@@ -45,9 +45,25 @@ REQUIRED_CURRENCIES = [
     "AUD",
 ]
 
+# TARGET closing days: the ECB does not publish reference rates on these dates.
+# Weekend dates are kept so the list matches the official calendar.
+# Source (only dates marked with * are TARGET closing days):
+# https://www.ecb.europa.eu/ecb/contacts/working-hours/html/index.en.html
 HOLIDAYS = [
+    # 2026
+    "2026-01-01",
     "2026-04-03",
     "2026-04-06",
+    "2026-05-01",
+    "2026-12-25",
+    "2026-12-26",
+    # 2027
+    "2027-01-01",
+    "2027-03-26",
+    "2027-03-29",
+    "2027-05-01",
+    "2027-12-25",
+    "2027-12-26",
 ]
 
 COUNT_DRIFT_WARN_PCT = 0.2
