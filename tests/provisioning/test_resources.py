@@ -1,6 +1,7 @@
 """setup_gcs_raw_bucket.sh, setup_bq_schema.sh and check_prereqs.sh."""
 
 import re
+from pathlib import Path
 
 from harness import (
     BUCKET, CHECK_PREREQS, SETUP_BQ, SETUP_BUCKET, Workspace, check, finish,
@@ -114,6 +115,19 @@ def steps(ws):
     return re.findall(r"(?m)^  \d+\. (.*)$", ws.out)
 
 
+README = (Path(__file__).resolve().parents[2] / "README.md").read_text()
+
+
+def readme_sections(ws):
+    """README sections named in the report. A section that does not exist fails."""
+    found = re.findall(r'README\.md: "(.+?)", "(.+?)"', ws.out)
+    for guide, section in found:
+        text = README.partition(f"\n## {guide} ")[2].partition("\n## ")[0]
+        if not re.search(rf"(?m)^### \d+\. {re.escape(section)}$", text):
+            return None
+    return found
+
+
 REQUIRED = [
     "Git", "Python 3", "Docker CLI", "Docker daemon", "Docker Compose v2",
     "gcloud", "bq", "gcloud login",
@@ -127,16 +141,21 @@ check(
     "FAKE-TOKEN" not in ws.out, "\x1b" not in ws.out, says="READY: all required",
 )
 
-ws = prereqs(remove=("git", "docker", "gcloud", "bq"))
-check(
-    "prereqs: unprepared system", ws, 1,
-    statuses(ws) == READY | {
-        "Git": "MISSING", "Docker CLI": "MISSING", "Docker daemon": "SKIPPED",
-        "Docker Compose v2": "SKIPPED", "gcloud": "MISSING", "bq": "MISSING",
-        "gcloud login": "SKIPPED"},
-    len(steps(ws)) == 4, "step 4B" in ws.out, "step 4C" in ws.out,
-    says="NOT READY: problems: 4, skipped checks: 3",
-)
+for kernel, guide, docker in (
+    (LINUX, "Native Linux", "Install Docker Engine"),
+    (WSL2, "Windows / WSL2", "Install Docker Desktop"),
+):
+    ws = prereqs(kernel, remove=("git", "docker", "gcloud", "bq"))
+    check(
+        f"prereqs: unprepared system, {guide}", ws, 1,
+        statuses(ws) == READY | {
+            "Git": "MISSING", "Docker CLI": "MISSING", "Docker daemon": "SKIPPED",
+            "Docker Compose v2": "SKIPPED", "gcloud": "MISSING", "bq": "MISSING",
+            "gcloud login": "SKIPPED"},
+        len(steps(ws)) == 4,
+        readme_sections(ws) == [(guide, docker), (guide, "Install the Google Cloud CLI")],
+        says="NOT READY: problems: 4, skipped checks: 3",
+    )
 
 ws = prereqs(login=False, fail={"docker info": ["before", 1]})
 check(
@@ -161,7 +180,7 @@ for name, options, status, says in (
     ws = prereqs(**options)
     check(
         f"prereqs: {name}", ws, 1, statuses(ws) == READY | status, len(steps(ws)) == 2,
-        (" WSL2\n" in ws.out) == ("kernel" in options), says=says,
+        (" WSL2\n" in ws.out) == ("kernel" in options), bool(readme_sections(ws)), says=says,
     )
 
 finish()

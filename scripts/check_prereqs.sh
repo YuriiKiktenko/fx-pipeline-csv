@@ -15,7 +15,9 @@ set -euo pipefail
 # shellcheck source=scripts/lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
-PLATFORM=""  # linux or wsl
+PLATFORM=""        # linux or wsl
+GUIDE=""           # README.md section for this platform
+DOCKER_SECTION=""  # its subsection about Docker
 PROBLEMS=0
 SKIPPED=0
 PACKAGES=()  # missing system packages
@@ -56,6 +58,9 @@ required() {
   esac
   row "$@"
 }
+
+# Point to a README.md section by name.
+see_readme() { echo "See README.md: \"${GUIDE}\", \"$1\"."; }
 
 # -----------------------------
 # System
@@ -100,6 +105,11 @@ report_system() {
   esac
   if [[ "$PLATFORM" == "wsl" ]]; then
     disk_note=" (virtual disk, check the free space in Windows too)"
+    GUIDE="Windows / WSL2"
+    DOCKER_SECTION="Install Docker Desktop"
+  else
+    GUIDE="Native Linux"
+    DOCKER_SECTION="Install Docker Engine"
   fi
 
   section "SYSTEM"
@@ -145,9 +155,9 @@ check_docker() {
     required SKIPPED "Docker daemon" "needs the Docker CLI"
     required SKIPPED "Docker Compose v2" "needs the Docker CLI"
     if [[ "$PLATFORM" == "wsl" ]]; then
-      STEPS+=("Install and start Docker Desktop in Windows, and enable WSL Integration for this distribution. See README.md, step 4A.")
+      STEPS+=("Install and start Docker Desktop in Windows, and enable WSL Integration for this distribution. $(see_readme "$DOCKER_SECTION")")
     else
-      STEPS+=("Install Docker Engine with the Compose plugin and allow your user to run it. See README.md, step 4B.")
+      STEPS+=("Install Docker Engine with the Compose plugin and allow your user to run it. $(see_readme "$DOCKER_SECTION")")
     fi
     return 0
   fi
@@ -159,14 +169,14 @@ check_docker() {
   elif [[ "${error,,}" == *"permission denied"* ]]; then
     required ERROR "Docker daemon" "no permission to access it"
     if [[ "$PLATFORM" == "wsl" ]]; then
-      STEPS+=("Restart Docker Desktop and open a new Ubuntu terminal. See README.md, step 4A.")
+      STEPS+=("Restart Docker Desktop and open a new Ubuntu terminal. $(see_readme "$DOCKER_SECTION")")
     else
-      STEPS+=("Allow your user to run Docker: add it to the 'docker' group, then log out and log in again. See README.md, step 4B.")
+      STEPS+=("Allow your user to run Docker: add it to the 'docker' group, then log out and log in again. $(see_readme "$DOCKER_SECTION")")
     fi
   else
     required ERROR "Docker daemon" "not running or not reachable"
     if [[ "$PLATFORM" == "wsl" ]]; then
-      STEPS+=("Start Docker Desktop and check its WSL Integration. See README.md, step 4A.")
+      STEPS+=("Start Docker Desktop and check its WSL Integration. $(see_readme "$DOCKER_SECTION")")
     else
       STEPS+=("Start Docker: sudo systemctl start docker")
     fi
@@ -179,7 +189,7 @@ check_docker() {
     if [[ "$PLATFORM" == "wsl" ]]; then
       STEPS+=("Update Docker Desktop: it includes Docker Compose v2.")
     else
-      STEPS+=("Install the Docker Compose plugin. See README.md, step 4B.")
+      STEPS+=("Install the Docker Compose plugin. $(see_readme "$DOCKER_SECTION")")
     fi
   fi
 }
@@ -192,14 +202,14 @@ check_google_cloud() {
     required MISSING "gcloud"
     required "$bq" "bq"
     required SKIPPED "gcloud login" "needs gcloud"
-    STEPS+=("Install the Google Cloud CLI (gcloud and bq), then sign in: gcloud auth login. See README.md, step 4C.")
+    STEPS+=("Install the Google Cloud CLI (gcloud and bq), then sign in: gcloud auth login. $(see_readme "Install the Google Cloud CLI")")
     return 0
   fi
 
   required OK "gcloud"
   required "$bq" "bq"
   if [[ "$bq" == "MISSING" ]]; then
-    STEPS+=("Install bq, a component of the Google Cloud CLI. See README.md, step 4C.")
+    STEPS+=("Install bq, a component of the Google Cloud CLI. $(see_readme "Install the Google Cloud CLI")")
   fi
 
   if gcloud auth print-access-token > /dev/null 2>&1; then
