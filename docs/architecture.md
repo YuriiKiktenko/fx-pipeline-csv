@@ -182,10 +182,18 @@ not put a production key into a development checkout.
   without changing them. It does not check the running Docker stack.
 - The `.venv` for Direct Python is a separate step, see the README.
 
-**Status:** the setup of an existing project and reruns are verified. Creating a
-new project on real infrastructure is Unverified; it is covered only by the
-[offline tests](../tests/provisioning/README.md). Production provisioning is not
-described in this repository.
+**Status:** verified on real infrastructure in December 2026:
+
+- setup of an existing project (Ubuntu in WSL2);
+- setup with a new project on a clean Linux Mint 22.1 machine by following the
+  README, up to a successful scheduled DAG run, Direct Python and F5;
+- continuing with the same project after the Cloud Billing API had interrupted
+  the setup twice, and a rerun on a finished environment.
+
+Not verified: the installation steps for a clean Windows machine. The
+[offline tests](../tests/provisioning/README.md) cover a number of other failure
+scenarios, but failures were not tested comprehensively on real infrastructure.
+Production provisioning is not described in this repository.
 
 The DAG creates the snapshot, raw and stage tables itself, and dbt creates its
 models. Core and metadata tables must exist beforehand.
@@ -233,7 +241,7 @@ Reasons are taken from the [design document](design.md).
 | Phase A, Phase B, dbt models and tests | Implemented, runs in production |
 | Deployment on push to `main` | Implemented, used in production |
 | Late-data detection | Implemented; differences are logged, not applied to core |
-| Local bootstrap for an existing project | Implemented, used in development |
-| Local bootstrap with a new project | Unverified |
+| Local bootstrap, new or existing project | Implemented, verified on Linux Mint and in WSL2 (see [Provisioning](#provisioning)) |
+| README installation steps on a clean Windows machine | Unverified |
 | Looker Studio reports | Planned |
 | Tests in CI, failure notifications | Not implemented |

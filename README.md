@@ -209,18 +209,21 @@ This is not a dry run: the steps write to the development project. `ingest_zip.p
 
 Uses the `.venv` from the previous step.
 
-1. In Windows, install [VS Code](https://code.visualstudio.com/docs/setup/windows) and its **WSL** extension.
-2. In a new Ubuntu terminal, open the project:
+1. In Windows, install [VS Code](https://code.visualstudio.com/docs/setup/windows) and start it. Open Extensions (`Ctrl+Shift+X`), search for **WSL** and install the extension from Microsoft.
+2. In a new Ubuntu terminal, open the project. The new VS Code window is connected to WSL:
 
    ```bash
    cd ~/projects/fx-pipeline-csv && code .
    ```
 
-3. Install the **Python** extension in the VS Code window connected to WSL.
-4. If `.venv` is not used, run **Python: Select Interpreter** and choose `.venv/bin/python`.
-5. Open a module such as `airflow/dags/fx_csv_lib/ingest_zip.py` and press F5.
+3. VS Code asks whether you trust the authors of the files. Until you do, it stays in **Restricted Mode**, where running and debugging are disabled. If you trust this project, choose **Yes, I trust the authors**, or click **Restricted Mode** in the status bar later.
+4. In this window, open Extensions (`Ctrl+Shift+X`), search for **Python** and install the extension from Microsoft in WSL. It includes the debugger.
+5. Check the interpreter: press `Ctrl+Shift+P` and run **Python: Select Interpreter**. The repository is preconfigured to use `.venv/bin/python`. Select it manually only if another interpreter is active.
+6. Press `Ctrl+P`, open `airflow/dags/fx_csv_lib/ingest_zip.py` and press `F5`. To pause the program, first click to the left of a line number to set a breakpoint. Like a terminal run, this writes to the development project.
 
-> F5 does not run `activate.sh`, so its checks do not apply. After changing `.env.local` or the key, run `source activate.sh` once in a terminal to check them.
+`F5` does not need `source activate.sh`: VS Code sets the environment itself from `.vscode/launch.json` and `.env.local`.
+
+`activate.sh` is still useful as a separate check. If you change `GC_PROJECT_ID` or replace the key manually, run `source activate.sh` in a terminal to verify that they match. `F5` does not check this.
 
 ## Native Linux — Installation and Run
 
@@ -375,18 +378,26 @@ This is not a dry run: the steps write to the development project. `ingest_zip.p
 
 Uses the `.venv` from the previous step.
 
-Download the `.deb` package for your architecture from [VS Code](https://code.visualstudio.com/docs/setup/linux) and install it, for example:
+1. Download the `.deb` package for your architecture from [VS Code](https://code.visualstudio.com/docs/setup/linux) and install it, for example:
 
-```bash
-sudo apt install ~/Downloads/code_*.deb
-cd ~/projects/fx-pipeline-csv && code .
-```
+   ```bash
+   sudo apt install ~/Downloads/code_*.deb
+   ```
 
-1. Install the **Python** extension.
-2. If `.venv` is not used, run **Python: Select Interpreter** and choose `.venv/bin/python`.
-3. Open a module such as `airflow/dags/fx_csv_lib/ingest_zip.py` and press F5.
+2. Open the project:
 
-> F5 does not run `activate.sh`, so its checks do not apply. After changing `.env.local` or the key, run `source activate.sh` once in a terminal to check them.
+   ```bash
+   cd ~/projects/fx-pipeline-csv && code .
+   ```
+
+3. VS Code asks whether you trust the authors of the files. Until you do, it stays in **Restricted Mode**, where running and debugging are disabled. If you trust this project, choose **Yes, I trust the authors**, or click **Restricted Mode** in the status bar later.
+4. Open Extensions (`Ctrl+Shift+X`), search for **Python** and install the extension from Microsoft. It includes the debugger.
+5. Check the interpreter: press `Ctrl+Shift+P` and run **Python: Select Interpreter**. The repository is preconfigured to use `.venv/bin/python`. Select it manually only if another interpreter is active.
+6. Press `Ctrl+P`, open `airflow/dags/fx_csv_lib/ingest_zip.py` and press `F5`. To pause the program, first click to the left of a line number to set a breakpoint. Like a terminal run, this writes to the development project.
+
+`F5` does not need `source activate.sh`: VS Code sets the environment itself from `.vscode/launch.json` and `.env.local`.
+
+`activate.sh` is still useful as a separate check. If you change `GC_PROJECT_ID` or replace the key manually, run `source activate.sh` in a terminal to verify that they match. `F5` does not check this.
 
 ## Reference
 
@@ -403,15 +414,32 @@ Set its ID in both files, then run the script without `--create-project`. The `c
 
 The scripts refuse a project without the label `environment=dev`. Never add this label to a production project.
 
-### Commands
+### Manage the local Docker environment
+
+Run these commands in the project directory:
+
+| Command | Purpose |
+|---|---|
+| `./deploy.sh --local` | start the stack, or redeploy it: rebuild the image, install the dbt packages and update the containers |
+| `docker compose ps` | show the state; all seven services should be `healthy` |
+| `docker compose logs --tail=100 airflow-scheduler` | show the latest log lines of one service |
+| `docker compose stop` | stop the containers but keep them |
+| `docker compose start` | start the stopped containers again |
+| `docker compose down` | stop and remove the containers and their network |
+
+Use `stop` and `start` for a pause: nothing is rebuilt or updated. After `down`, run `./deploy.sh --local` to create the containers again. Both ways keep the Airflow history, which is stored in a Docker volume. While the stack is stopped, no DAG runs start.
+
+Redeploy after `git pull` and after changes to `Dockerfile`, `requirements-docker.txt`, `docker-compose.yaml`, `.env`, `.env.docker` or the dbt `packages.yml`. The directories `airflow/dags` and `dbt` are mounted into the containers, so other changes there need no redeployment.
+
+> **Never run `./deploy.sh` without `--local` on a development machine.** It runs `git reset --hard origin/main`: uncommitted changes to tracked files are lost, and the current branch is moved to `origin/main`.
+
+### Check the setup
 
 | Command | Purpose |
 |---|---|
 | `./scripts/check_prereqs.sh` | check the system and tools, change nothing |
 | `./bootstrap_local.sh --check` | check the cloud resources and local files without changing them; does not check the running Docker stack |
 | `./bootstrap_local.sh --help` | all options |
-| `./deploy.sh --local` | start or update the Docker stack |
-| `docker compose down` | stop the stack; Airflow history is kept |
 
 The setup steps can also be run one by one, see [Provisioning](docs/architecture.md#provisioning).
 
@@ -425,11 +453,15 @@ The setup steps can also be run one by one, see [Provisioning](docs/architecture
 | The key file is missing, but the account already has keys | Restore the file, or run `./bootstrap_local.sh --new-key` |
 | The key belongs to another project | Move `secrets/service-account.json` away and rerun the bootstrap |
 
-## Deployment
+## Production deployment
 
-A push to `main` deploys to the production server, see [CI/CD and production](docs/architecture.md#cicd-and-production). There, `./deploy.sh` (without `--local`) syncs to `origin/main` and starts the stack. Use `./deploy.sh --no-init` when Airflow is already initialized. For production, setting your own Postgres credentials and Fernet key in `.env` is recommended, see `.env.example`. The stack also starts with the defaults.
+You do not need this section to run the project locally.
 
-`docker-compose.yaml` uses the image tag `fx-airflow:3.1.6-dbt`; `build` is attached only to `airflow-init`. `deploy.sh` builds the image; to build it explicitly, run `docker compose build airflow-init`.
+The original project has a separately configured production environment. A push to its `main` branch starts a GitHub Actions workflow, which connects to a VPS over SSH and runs `deploy.sh` there. This requires a prepared server and repository secrets, so it does not work in a clone or fork by itself. The setup scripts in this repository do not create it.
+
+For production, setting your own Postgres credentials and Fernet key in `.env` is recommended, see `.env.example`.
+
+Details: [CI/CD and production](docs/architecture.md#cicd-and-production).
 
 ## Tests
 
