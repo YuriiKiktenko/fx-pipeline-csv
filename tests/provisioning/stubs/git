@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# git stub: the scripts only check that git exists. Any call fails the test.
+echo "UNKNOWN git $*" >> "$STUB_DIR/log"
+exit 99

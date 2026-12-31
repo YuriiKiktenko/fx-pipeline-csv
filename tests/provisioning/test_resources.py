@@ -1,5 +1,7 @@
 """setup_gcs_raw_bucket.sh, setup_bq_schema.sh and check_prereqs.sh."""
 
+import re
+
 from harness import (
     BUCKET, CHECK_PREREQS, SETUP_BQ, SETUP_BUCKET, Workspace, check, finish,
 )
@@ -88,16 +90,78 @@ ws.run(SETUP_BQ)
 check("bq: partial creation, rerun", ws, 0, first_rc == 1)
 
 # Prerequisites
-ws = Workspace().run(CHECK_PREREQS)
-check("prereqs: ready", ws, 0, "FAKE-TOKEN" not in ws.out)
+WSL2, LINUX = "5.15.167.4-microsoft-standard-WSL2", "6.8.0-51-generic"
 
-ws = Workspace().update(login=False, fail={"docker info": ["before", 1]}).run(CHECK_PREREQS)
+
+def prereqs(kernel=LINUX, remove=(), broken=(), **state):
+    """Run the check with a simulated kernel and without the removed tools."""
+    ws = Workspace().update(**state)
+    for name in ("uname", *remove, *broken):
+        (ws.dir / "bin" / name).unlink()  # never write through a link to a real tool
+    for name, text in [("uname", f"echo {kernel}"), *((name, "exit 1") for name in broken)]:
+        ws.write(f"bin/{name}", f"#!/bin/bash\n{text}\n")
+        (ws.dir / "bin" / name).chmod(0o755)
+    return ws.run(CHECK_PREREQS)
+
+
+def statuses(ws):
+    """Component name to status, from the report."""
+    pattern = r"(?m)^  (\S.{17}) (OK|MISSING|ERROR|SKIPPED)\b"
+    return {name.strip(): status for name, status in re.findall(pattern, ws.out)}
+
+
+def steps(ws):
+    return re.findall(r"(?m)^  \d+\. (.*)$", ws.out)
+
+
+REQUIRED = [
+    "Git", "Python 3", "Docker CLI", "Docker daemon", "Docker Compose v2",
+    "gcloud", "bq", "gcloud login",
+]
+READY = dict.fromkeys(REQUIRED, "OK") | {"uv": "MISSING", "VS Code": "MISSING"}
+
+ws = prereqs()
 check(
-    "prereqs: all problems are listed", ws, 1,
-    "Docker is running" in ws.out, "gcloud auth login" in ws.out,
+    "prereqs: ready without optional tools", ws, 0, statuses(ws) == READY,
+    "Native Linux" in ws.out, "./bootstrap_local.sh --create-project" in ws.out,
+    "FAKE-TOKEN" not in ws.out, "\x1b" not in ws.out, says="READY: all required",
 )
 
-ws = Workspace(stubs=()).run(CHECK_PREREQS)
-check("prereqs: no tools", ws, 1, ws.out.count("Problem") == 5)
+ws = prereqs(remove=("git", "docker", "gcloud", "bq"))
+check(
+    "prereqs: unprepared system", ws, 1,
+    statuses(ws) == READY | {
+        "Git": "MISSING", "Docker CLI": "MISSING", "Docker daemon": "SKIPPED",
+        "Docker Compose v2": "SKIPPED", "gcloud": "MISSING", "bq": "MISSING",
+        "gcloud login": "SKIPPED"},
+    len(steps(ws)) == 4, "step 4B" in ws.out, "step 4C" in ws.out,
+    says="NOT READY: problems: 4, skipped checks: 3",
+)
+
+ws = prereqs(login=False, fail={"docker info": ["before", 1]})
+check(
+    "prereqs: all problems are listed", ws, 1,
+    statuses(ws) == READY | {"Docker daemon": "ERROR", "gcloud login": "ERROR"},
+    "gcloud auth login" in ws.out, says="systemctl start docker",
+)
+
+DENIED = "permission denied while trying to connect to the Docker daemon socket"
+for name, options, status, says in (
+    ("no access to Docker", {"docker_error": DENIED, "fail": {"docker info": ["before", 1]}},
+     {"Docker daemon": "ERROR"}, "'docker' group"),
+    ("no Compose plugin", {"fail": {"docker compose version": ["before", 1]}},
+     {"Docker Compose v2": "MISSING"}, "Compose plugin"),
+    ("no bq", {"remove": ["bq"]}, {"bq": "MISSING"}, "Install bq"),
+    ("WSL2, Docker stopped", {"kernel": WSL2, "fail": {"docker info": ["before", 1]}},
+     {"Docker daemon": "ERROR"}, "Start Docker Desktop"),
+    ("WSL2, docker command does not work", {"kernel": WSL2, "broken": ["docker"]},
+     {"Docker CLI": "MISSING", "Docker daemon": "SKIPPED", "Docker Compose v2": "SKIPPED"},
+     "enable WSL Integration"),
+):
+    ws = prereqs(**options)
+    check(
+        f"prereqs: {name}", ws, 1, statuses(ws) == READY | status, len(steps(ws)) == 2,
+        (" WSL2\n" in ws.out) == ("kernel" in options), says=says,
+    )
 
 finish()

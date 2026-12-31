@@ -30,7 +30,7 @@ SCRIPT_FILES = [
 ]
 TOOLS = (
     "bash env dirname basename cat grep sed mktemp mv rm mkdir find python3 "
-    "sleep chmod id"
+    "sleep chmod id uname nproc df"
 ).split()
 
 # Fictitious values.
@@ -62,7 +62,7 @@ _failed = 0
 
 
 class Workspace:
-    def __init__(self, stubs=("gcloud", "bq", "docker")):
+    def __init__(self, stubs=("git", "gcloud", "bq", "docker")):
         self.dir = Path(tempfile.mkdtemp(dir=_root.name))
         shutil.copytree(
             REPO / "scripts", self.dir / "scripts",

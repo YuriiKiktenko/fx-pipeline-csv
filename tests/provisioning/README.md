@@ -35,7 +35,7 @@ To run one suite: `python3 tests/provisioning/test_bootstrap.py`.
 
 Every test runs in a temporary copy of the scripts with its own `HOME`, env
 files and `PATH`. The `PATH` contains only basic tools and the stubs from
-`stubs/`, so the real `gcloud`, `bq` and `docker` cannot be called. Real env
+`stubs/`, so the real `git`, `gcloud`, `bq` and `docker` cannot be called. Real env
 files and keys are not read. Temporary directories are removed at the end.
 
 `activate.sh` is sourced in an interactive Bash with a fictitious key and a stub

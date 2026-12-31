@@ -50,17 +50,50 @@ This repository implements an end-to-end batch data pipeline:
 ## Quickstart (Clone & Run)
 This guide sets up a development environment with its own Google Cloud project. Supported systems: Linux, and Windows through WSL2. Recommended for Docker: 4 GB of memory, 2 CPUs and 10 GB of free disk space. This is a guideline, not a tested minimum.
 
-### 1. Prepare the system
+### 1. Initial setup
 
-**Windows only.** Run in PowerShell as administrator, restart if asked, and create a Linux user when Ubuntu starts:
+**Windows only:** install WSL2 with Ubuntu. Run in PowerShell as administrator, restart if asked, and create a Linux user when Ubuntu starts:
 
 ```powershell
 wsl --install -d Ubuntu-24.04
 ```
 
-Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) and enable Ubuntu-24.04 in **Settings → Resources → WSL Integration**. Run all commands below in the Ubuntu terminal, and clone the repository into the Linux file system (for example `~/projects`), not under `/mnt/c`.
+Run all commands below in the Ubuntu terminal.
 
-**Linux only.** Install [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin. On Linux Mint, follow the Ubuntu instructions. To run Docker without `sudo`, add your user to the `docker` group, then log out and log in again:
+**Both systems:** install Git, for example on Ubuntu or Linux Mint:
+
+```bash
+sudo apt update && sudo apt install git
+```
+
+### 2. Clone the repository
+
+On Windows, clone into the Linux file system (for example `~/projects`), not under `/mnt/c`.
+
+```bash
+git clone https://github.com/YuriiKiktenko/fx-pipeline-csv.git
+cd fx-pipeline-csv
+```
+
+### 3. Check prerequisites
+
+```bash
+./scripts/check_prereqs.sh
+```
+
+The report shows what is missing and what to do next. It installs and changes nothing. On a new system, `MISSING` and `SKIPPED` are expected.
+
+### 4. Prepare the system
+
+Follow **A** on Windows or **B** on Linux, then **C** on both. Skip what the report already shows as `OK`.
+
+#### A. Windows / WSL2
+
+Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) in Windows, start it, and enable Ubuntu-24.04 in **Settings → Resources → WSL Integration**. It includes Docker Compose. Continue with **C**.
+
+#### B. Native Linux
+
+Install [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin. On Linux Mint, follow the Ubuntu instructions. To run Docker without `sudo`, add your user to the `docker` group, then log out and log in again:
 
 ```bash
 sudo usermod -aG docker "$USER"
@@ -68,18 +101,35 @@ sudo usermod -aG docker "$USER"
 
 > Members of the `docker` group effectively have root privileges on the machine. See the [Docker documentation](https://docs.docker.com/engine/install/linux-postinstall/).
 
-**Both systems:**
-- Git and Python 3 (`python3`)
-- [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud` and `bq`), installed inside Linux
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), needed only for [Direct Python](#4-direct-python)
-- a Google account that may create projects and link an open billing account
+Continue with **C**.
 
-### 2. Create the environment
+#### C. Common prerequisites
+
+On Windows, install the command-line tools inside Ubuntu.
+
+- Python 3 (`python3`)
+- [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud` and `bq`)
+- a Google account that may create projects and link an open billing account
+- optional: [uv](https://docs.astral.sh/uv/getting-started/installation/), needed only for [Direct Python](#8-direct-python-optional)
+- optional: [VS Code](https://code.visualstudio.com/download), installed in Windows itself if you use WSL2
+
+Sign in to Google Cloud:
 
 ```bash
-git clone https://github.com/YuriiKiktenko/fx-pipeline-csv.git
-cd fx-pipeline-csv
 gcloud auth login
+```
+
+### 5. Verify prerequisites
+
+Run the check again and continue when the summary shows `READY`:
+
+```bash
+./scripts/check_prereqs.sh
+```
+
+### 6. Bootstrap the environment
+
+```bash
 ./bootstrap_local.sh --create-project
 ```
 
@@ -109,7 +159,7 @@ The scripts refuse a project without the label `environment=dev`. Never add this
 
 The steps can also be run one by one, see [Provisioning](docs/architecture.md#provisioning).
 
-### 3. Run the DAG
+### 7. Run the DAG
 
 1. Open http://127.0.0.1:8080 (login `airflow` / `airflow`) and enable the DAG `fx_csv`. New DAGs start paused.
 2. Airflow starts one scheduled run for the previous day. After that, the DAG runs daily at 00:00 UTC while it is enabled.
@@ -121,9 +171,9 @@ The ECB publishes no rates for weekends and TARGET holidays, so a run for such a
 { "rate_date": "YYYY-MM-DD" }
 ```
 
-### 4. Direct Python
+### 8. Direct Python (optional)
 
-Runs and debugs single pipeline steps without Airflow. Create the virtual environment once:
+Runs and debugs single pipeline steps without Airflow. Requires uv. Create the virtual environment once:
 
 ```bash
 uv venv --python 3.12 .venv
@@ -140,7 +190,9 @@ source activate.sh && python airflow/dags/fx_csv_lib/ingest_zip.py
 
 This is not a dry run: the steps write to the development project. `ingest_zip.py` works in a new project as it is. The other modules contain sample hashes and dates in their `__main__` blocks: replace them with values from your project (`ingest_zip.py` prints the hash), and do not commit that change.
 
-### 5. VS Code
+### 9. VS Code (optional)
+
+Uses the `.venv` from step 8.
 
 1. On Windows, install the **WSL** extension and open the project from the Ubuntu terminal with `code .`.
 2. Install the **Python** extension. If `.venv` is not used, run **Python: Select Interpreter** and choose `.venv/bin/python`.
@@ -152,8 +204,8 @@ This is not a dry run: the steps write to the development project. `ingest_zip.p
 
 | Problem | Solution |
 |---|---|
-| `Docker is running` fails, but `sudo docker info` works | Add your user to the `docker` group (step 1), then log in again |
-| Docker is not found in WSL | Enable WSL Integration for the distribution in Docker Desktop |
+| `Docker daemon` is `ERROR`, but `sudo docker info` works | Add your user to the `docker` group ([step 4B](#b-native-linux)), then log out and log in again |
+| `Docker CLI` is `MISSING` in WSL2, but Docker Desktop is installed | Enable WSL Integration for the distribution ([step 4A](#a-windows--wsl2)) |
 | `Windows line endings` | Convert the file to LF: `sed -i 's/\r$//' .env.local` |
 | The key file is missing, but the account already has keys | Restore the file, or run `./bootstrap_local.sh --new-key` |
 | The key belongs to another project | Move `secrets/service-account.json` away and rerun the bootstrap |
