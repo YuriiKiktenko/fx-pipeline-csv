@@ -1,0 +1,109 @@
+#!/usr/bin/env -S python3 -I
+"""
+Strict bq stub: accepts only the queries of scripts/setup_bq_schema.sh.
+
+With an SQL argument it returns the stored DDL in the style of
+INFORMATION_SCHEMA. Like the real service, it denies the regional TABLES view
+and fails for a dataset that does not exist. Without an SQL argument it applies
+the statements from stdin. Failure injection works as in the gcloud stub; the
+read mode "empty" returns nothing.
+"""
+
+import json
+import os
+import re
+import sys
+
+STUB_DIR = os.environ["STUB_DIR"]
+STATE_FILE = f"{STUB_DIR}/state.json"
+EXPECTED_ARGS = [
+    "--location=europe-west1", "--quiet", "--headless", "--format=json",
+    "query", "--use_legacy_sql=false", "--max_rows=10000",
+]
+
+with open(STATE_FILE) as f:
+    state = json.load(f)
+
+
+def log(line):
+    with open(f"{STUB_DIR}/log", "a") as f:
+        f.write(line + "\n")
+
+
+def stop(message="", code=1):
+    with open(STATE_FILE, "w") as f:
+        json.dump(state, f)
+    if message:
+        print(message)
+    sys.exit(code)
+
+
+def need(condition, why):
+    if not condition:
+        log(f"UNKNOWN bq {sys.argv[1:]!r} # {why}")
+        sys.exit(99)
+
+
+def inject(operation):
+    rule = state["fail"].get(operation)
+    if not rule or rule[1] <= 0:
+        return None
+    rule[1] -= 1
+    if rule[0] == "before":
+        stop("BigQuery error in query operation: stub")
+    return rule[0]
+
+
+args = sys.argv[1:]
+need(len(args) in (8, 9) and args[1:8] == EXPECTED_ARGS, "arguments")
+need(args[0].startswith("--project_id="), "project flag")
+project = args[0].partition("=")[2]
+need(project in state["projects"], "project")
+if "bigquery.googleapis.com" not in state["apis"]:
+    stop("BigQuery API is disabled")
+objects = state["bq"]
+
+if len(args) == 9:
+    query = args[8]
+    if re.search(r"region-[\w-]+`?\.INFORMATION_SCHEMA\.TABLES", query):
+        log("bq READ regional TABLES")
+        stop("Access Denied: no permission to read table metadata of the project")
+
+    if "`region-europe-west1`.INFORMATION_SCHEMA.SCHEMATA" in query:
+        log("bq READ SCHEMATA")
+        if inject("bq schemata") == "empty":
+            stop(code=0)
+        rows = [
+            {"schema_name": name.removeprefix("SCHEMA "), "ddl": ddl}
+            for name, ddl in objects.items() if name.startswith("SCHEMA ")
+        ]
+        stop(json.dumps(rows), code=0)
+
+    datasets = re.findall(r"`(\w+)`\.INFORMATION_SCHEMA\.TABLES", query)
+    need(datasets, "query")
+    log("bq READ TABLES " + " ".join(datasets))
+    if inject("bq tables") == "empty":
+        stop(code=0)
+    for dataset in datasets:
+        if f"SCHEMA {dataset}" not in objects:
+            stop(f"Not found: Dataset {project}:{dataset}")
+    rows = [
+        {"ddl": ddl} for name, ddl in objects.items()
+        if name.startswith(tuple(f"TABLE {dataset}." for dataset in datasets))
+    ]
+    stop(json.dumps(rows), code=0)
+
+log("bq APPLY")
+mode = inject("bq apply")
+sql = re.sub(r"--[^\n]*", "", sys.stdin.read())
+for index, statement in enumerate(s.strip() for s in sql.split(";") if s.strip()):
+    if mode == "after" and index == 4:
+        stop("stub: failed midway")
+    match = re.match(r"CREATE (SCHEMA|TABLE) IF NOT EXISTS (\S+)(.*)", statement, re.DOTALL)
+    need(match, "statement")
+    kind, name, body = match.groups()
+    # Imitate the formatting differences of the DDL returned by BigQuery.
+    for old, new in (("OPTIONS (", "\nOPTIONS(\n  "), ("'", '"'), (" = ", "="), ("TRUE", "true")):
+        body = body.replace(old, new)
+    objects.setdefault(f"{kind} {name}", f"CREATE {kind} `{project}.{name}`{body};")
+stop("[]", code=0)

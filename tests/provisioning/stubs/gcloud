@@ -1,0 +1,250 @@
+#!/usr/bin/env -S python3 -I
+"""
+Strict gcloud stub with state in $STUB_DIR/state.json.
+
+Unknown commands, flags or output formats exit with 99 and are logged as
+UNKNOWN, which fails the test. Failures are injected through state["fail"]:
+{operation: [mode, times]}. Mode "before" fails without any effect, "after"
+fails although the change was made.
+"""
+
+import json
+import os
+import sys
+
+STUB_DIR = os.environ["STUB_DIR"]
+STATE_FILE = f"{STUB_DIR}/state.json"
+
+BOOL_FLAGS = {"--quiet", "--enabled", "--uniform-bucket-level-access"}
+VALUE_FLAGS = {
+    "--project", "--format", "--filter", "--limit", "--name", "--labels",
+    "--billing-account", "--location", "--member", "--role", "--condition",
+    "--display-name", "--iam-account", "--managed-by",
+}
+
+with open(STATE_FILE) as f:
+    state = json.load(f)
+
+
+def log(line):
+    with open(f"{STUB_DIR}/log", "a") as f:
+        f.write(line + "\n")
+
+
+def save():
+    with open(STATE_FILE, "w") as f:
+        json.dump(state, f)
+
+
+def unknown(why):
+    log(f"UNKNOWN gcloud {' '.join(sys.argv[1:])} # {why}")
+    print(f"stub: unknown {why}", file=sys.stderr)
+    sys.exit(99)
+
+
+def need(condition, why):
+    if not condition:
+        unknown(why)
+
+
+def fail(message="stub failure"):
+    save()
+    print(f"ERROR: (gcloud) {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def inject(operation):
+    """Fail now in mode "before". Return True if the caller must fail later."""
+    rule = state["fail"].get(operation)
+    if not rule or rule[1] <= 0:
+        return False
+    rule[1] -= 1
+    if rule[0] == "before":
+        fail(operation)
+    return True
+
+
+def finish(fail_after):
+    save()
+    if fail_after:
+        fail("failed after taking effect")
+    sys.exit(0)
+
+
+flags, words = {}, []
+for arg in sys.argv[1:]:
+    if not arg.startswith("--"):
+        words.append(arg)
+        continue
+    key, has_value, value = arg.partition("=")
+    if key in BOOL_FLAGS and not has_value:
+        flags[key] = True
+    elif key in VALUE_FLAGS and has_value:
+        flags[key] = value
+    else:
+        unknown(f"flag {arg}")
+
+log("gcloud " + " ".join(sys.argv[1:]))
+project, fmt = flags.get("--project"), flags.get("--format")
+projects = state["projects"]
+
+
+def command(*expected, args=0):
+    """True for exactly this command with the given number of arguments."""
+    return words[: len(expected)] == list(expected) and len(words) == len(expected) + args
+
+
+if not state["login"]:
+    fail("no login")
+
+if command("auth", "print-access-token"):
+    print("FAKE-TOKEN")
+
+elif command("projects", "list"):
+    need(fmt == "value(projectId)", "format")
+    inject("projects list")
+
+elif command("projects", "describe", args=1):
+    inject("projects describe")
+    if words[2] not in projects:
+        fail("no permission or the project does not exist")
+    found = projects[words[2]]
+    if fmt == "csv[no-heading](lifecycleState,labels.environment)":
+        print(f"{found['state']},{found['label']}")
+    elif fmt == "value(labels.environment)":
+        print(found["label"])
+    else:
+        unknown("format")
+
+elif command("projects", "create", args=1):
+    need(flags.get("--labels") == "environment=dev" and "--name" in flags, "labels or name")
+    fail_after = inject("projects create")
+    if words[2] in projects or words[2] in state["foreign"]:
+        fail("project ID already in use")
+    projects[words[2]] = {"state": "ACTIVE", "label": "dev", "billing": False}
+    state["policy"][words[2]] = []
+    finish(fail_after)
+
+elif command("billing", "accounts", "list"):
+    need(project is None and flags.get("--filter") == "open=true", "billing flags")
+    need(fmt == "csv[no-heading](name.basename(),displayName)", "format")
+    inject("billing accounts list")
+    for account_id, name in state["billing_accounts"]:
+        print(f"{account_id},{name}")
+
+elif command("billing", "projects", "describe", args=1):
+    need(project is None and fmt == "value(billingEnabled)", "format")
+    inject("billing describe")
+    if words[3] not in projects:
+        fail()
+    # A test may replace the answer, for example with an empty one.
+    print(state.get("billing_answer", projects[words[3]]["billing"]))
+
+elif command("billing", "projects", "link", args=1):
+    known = [account_id for account_id, _ in state["billing_accounts"]]
+    need(flags.get("--billing-account") in known, "billing account")
+    fail_after = inject("billing link")
+    projects[words[3]]["billing"] = True
+    finish(fail_after)
+
+else:
+    # Everything below must name an existing target project explicitly.
+    need(project in projects, f"project {project}")
+
+    if command("services", "list"):
+        need(flags.get("--enabled") and fmt == "value(config.name)", "format")
+        inject("services list")
+        api = flags["--filter"].removeprefix("config.name=")
+        if api in state["apis"]:
+            print(api)
+
+    elif command("services", "enable", args=1):
+        fail_after = inject("services enable")
+        state["apis"].append(words[2])
+        finish(fail_after)
+
+    elif command("storage", "buckets", "list"):
+        need(fmt == "csv[no-heading](name,location,uniform_bucket_level_access)", "format")
+        inject("buckets list")
+        name = flags["--filter"].removeprefix("name=")
+        if name in state["buckets"]:
+            location, uniform = state["buckets"][name]
+            print(f"{name},{location},{uniform}")
+
+    elif command("storage", "buckets", "create", args=1):
+        need(words[3].startswith("gs://"), "bucket URI")
+        need(flags.get("--uniform-bucket-level-access"), "uniform access")
+        fail_after = inject("buckets create")
+        name = words[3].removeprefix("gs://")
+        if name in state["buckets"]:
+            fail("bucket exists")
+        state["buckets"][name] = [flags["--location"].upper(), True]
+        state["policy"][name] = []
+        finish(fail_after)
+
+    elif command("projects", "get-iam-policy", args=1) or command(
+        "storage", "buckets", "get-iam-policy", args=1
+    ):
+        need(fmt == "json", "format")
+        inject("get-iam-policy")
+        resource = words[-1].removeprefix("gs://")
+        if resource not in state["policy"]:
+            fail("not found")
+        print(json.dumps({"etag": "x", "bindings": state["policy"][resource]}))
+
+    elif command("projects", "add-iam-policy-binding", args=1) or command(
+        "storage", "buckets", "add-iam-policy-binding", args=1
+    ):
+        if words[0] == "projects":
+            need(flags.get("--condition") == "None", "condition")
+        fail_after = inject("add-iam")
+        member = flags["--member"]
+        if member.removeprefix("serviceAccount:") not in state["accounts"]:
+            fail("account does not exist")
+        if not state["iam_ignored"]:
+            state["policy"][words[-1].removeprefix("gs://")].append(
+                {"role": flags["--role"], "members": [member]}
+            )
+        print("etag: noise")
+        finish(fail_after)
+
+    elif command("iam", "service-accounts", "list"):
+        need(fmt == "csv[no-heading](email,disabled)", "format")
+        inject("sa list")
+        email = flags["--filter"].removeprefix("email=")
+        if email in state["accounts"]:
+            print(f"{email},{'True' if state['accounts'][email]['disabled'] else ''}")
+
+    elif command("iam", "service-accounts", "create", args=1):
+        fail_after = inject("sa create")
+        email = f"{words[3]}@{project}.iam.gserviceaccount.com"
+        state["accounts"][email] = {"disabled": False, "keys": []}
+        finish(fail_after)
+
+    elif command("iam", "service-accounts", "keys", "list"):
+        need(fmt == "value(name.basename())" and flags.get("--managed-by") == "user", "format")
+        inject("keys list")
+        print("\n".join(state["accounts"][flags["--iam-account"]]["keys"]))
+
+    elif command("iam", "service-accounts", "keys", "create", args=1):
+        fail_after = inject("keys create")
+        email = flags["--iam-account"]
+        keys = state["accounts"][email]["keys"]
+        key_id = f"key{len(keys) + 1}"
+        keys.append(key_id)
+        if not fail_after:
+            with open(words[4], "w") as f:
+                json.dump({
+                    "type": "service_account",
+                    "project_id": project,
+                    "private_key_id": key_id,
+                    "private_key": "-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----\n",
+                    "client_email": email,
+                    "token_uri": "https://example.test/token",
+                }, f)
+        finish(fail_after)
+
+    else:
+        unknown("command")
+
+save()

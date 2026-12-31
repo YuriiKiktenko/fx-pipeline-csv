@@ -1,0 +1,30 @@
+#!/usr/bin/env -S python3 -I
+"""Strict docker stub: accepts only the calls of deploy.sh and check_prereqs.sh."""
+
+import json
+import os
+import sys
+
+STUB_DIR = os.environ["STUB_DIR"]
+KNOWN = {
+    "docker info",
+    "docker compose version",
+    "docker compose build airflow-init",
+    "docker compose run --rm airflow-cli bash -c cd /opt/airflow/dbt/fx_dbt && dbt deps",
+    "docker compose up -d",
+}
+
+call = "docker " + " ".join(sys.argv[1:])
+with open(f"{STUB_DIR}/log", "a") as f:
+    f.write(call + "\n" if call in KNOWN else f"UNKNOWN {call}\n")
+if call not in KNOWN:
+    sys.exit(99)
+
+with open(f"{STUB_DIR}/state.json") as f:
+    state = json.load(f)
+rule = state["fail"].get(call)
+if rule and rule[1] > 0:
+    rule[1] -= 1
+    with open(f"{STUB_DIR}/state.json", "w") as f:
+        json.dump(state, f)
+    sys.exit(1)
