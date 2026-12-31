@@ -14,7 +14,9 @@ __pycache__/
 # *.csv
 # *.zip
 
-.vscode/
+.vscode/*
+!.vscode/settings.json
+!.vscode/launch.json
 .venv/
 .idea/
 .test/
